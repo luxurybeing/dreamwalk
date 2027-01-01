@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="my">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Dreamwalk</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#b9a7e8;font-family:sans-serif;color:#fff;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block}
+#menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:linear-gradient(#8f7fd6,#f4b6d2 60%,#fff1c9);text-shadow:0 2px 8px #5a478f}
+h1{font:italic 400 46px Georgia,serif;margin:0}
+input,button{font-size:17px;padding:12px 20px;border-radius:30px;border:2px solid #fff;background:#ffffff33;color:#fff;text-align:center}
+input::placeholder{color:#fff}
+#info{position:fixed;top:max(10px,env(safe-area-inset-top));left:12px;text-shadow:0 1px 4px #000;pointer-events:none;font-size:14px}
+#jump{position:fixed;right:24px;bottom:calc(30px + env(safe-area-inset-bottom));width:72px;height:72px;padding:0;display:none}
+#car{position:fixed;right:24px;bottom:calc(116px + env(safe-area-inset-bottom));width:72px;height:72px;padding:0;display:none;font-size:14px}
+#stick{position:fixed;width:90px;height:90px;margin:-45px;border-radius:50%;border:2px solid #fff8;display:none;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="menu">
+  <h1>Dreamwalk</h1>
+  <div>ဘယ်ဘက်ဆွဲ = လမ်းလျှောက်, ညာဘက်ဆွဲ = ကြည့်</div>
+  <input id="room" maxlength="12" placeholder="Room code (သူငယ်ချင်းနဲ့)">
+  <button id="go">အိပ်မက်ထဲဝင်မယ်</button>
+</div>
+<div id="info"></div><div id="stick"></div><button id="jump">ခုန်</button><button id="car">ကားစီး</button>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const scene=new THREE.Scene();
+scene.fog=new THREE.Fog(0xf4b6d2,30,170);
+scene.background=scene.fog.color;
+const cam=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,600);
+cam.rotation.order='YXZ';
+const ren=new THREE.WebGLRenderer({antialias:false});
+ren.setPixelRatio(Math.min(devicePixelRatio,1.5));
+ren.setSize(innerWidth,innerHeight);
+document.body.prepend(ren.domElement);
+onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)};
+scene.add(new THREE.HemisphereLight(0xffffff,0x8877aa,1));
+
+const M=(c,o={})=>new THREE.MeshLambertMaterial(Object.assign({color:c},o));
+const G={box:new THREE.BoxGeometry(1,1,1),ball:new THREE.SphereGeometry(1,12,9),cone:new THREE.ConeGeometry(1,1,8),ground:new THREE.PlaneGeometry(60,60)};
+function tiles(a,b){
+  const c=document.createElement('canvas');c.width=c.height=64;
+  const x=c.getContext('2d');x.fillStyle=a;x.fillRect(0,0,64,64);
+  x.fillStyle=b;x.fillRect(0,0,32,32);x.fillRect(32,32,32,32);
+  const t=new THREE.CanvasTexture(c);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.repeat.set(6,6);
+  return new THREE.MeshLambertMaterial({map:t});
+}
+const white=M(0xffffff),pink=M(0xff9ecb),yellow=M(0xfff3a0,{emissive:0xbba040}),door=M(0xe4576b),green=M(0x7fd6a4),blue=M(0x77d9e8,{transparent:true,opacity:.7}),moon=M(0xfff8dc,{emissive:0x999988,fog:false});
+
+const gc=document.createElement('canvas');gc.width=gc.height=64;
+{const x=gc.getContext('2d'),q=x.createRadialGradient(32,32,0,32,32,32);q.addColorStop(0,'#fff');q.addColorStop(.25,'#fff8');q.addColorStop(1,'#fff0');x.fillStyle=q;x.fillRect(0,0,64,64)}
+const gt=new THREE.CanvasTexture(gc),halos={};
+function glow(g,c,x,y,z,s,fog=true){
+  const m=halos[c+''+fog]||(halos[c+''+fog]=new THREE.SpriteMaterial({map:gt,color:c,blending:THREE.AdditiveBlending,depthWrite:false,transparent:true,fog}));
+  const p=new THREE.Sprite(m);p.position.set(x,y,z);p.scale.set(s,s,1);g.add(p);
+}
+const cyan=M(0x8ffff0,{emissive:0x44bbaa}),violet=M(0xd6a4ff,{emissive:0x8844cc});
+
+// နေရာ ၇ မျိုး
+const ZONES=[
+ {name:'တံခါးမြက်ခင်း',sky:0xbfe3ff,ground:M(0x9fe08a)},
+ {name:'ရေကူးခန်းအိပ်မက်',sky:0xcdf4f1,ground:tiles('#e9ffff','#a5e3e6')},
+ {name:'ပန်းရောင်တိမ်',sky:0xf4b6d2,ground:M(0xffd3e6)},
+ {name:'ညမီးတိုင်',sky:0x1d1b4a,ground:M(0x35336b)},
+ {name:'စစ်တုရင်ကမ္ဘာ',sky:0xffd9a0,ground:tiles('#fff4d6','#8a6bb8')},
+ {name:'မှိုအလင်းတော',sky:0x143b4a,ground:M(0x1f5a55)},
+ {name:'ကြယ်ပုံဆောင်ခဲ',sky:0x0b0824,ground:M(0x1b1640)}
+];
+const hash=(a,b)=>{let h=Math.imul(a,374761393)^Math.imul(b,668265263);h=Math.imul(h^(h>>>13),1274126177);return (h^(h>>>16))>>>0};
+const zoneAt=(cx,cz)=>hash(Math.floor((cx+2)/5),Math.floor((cz+2)/5)+99)%7;
+
+function add(g,geo,mat,x,y,z,sx,sy,sz){
+  const m=new THREE.Mesh(G[geo],mat);m.position.set(x,y,z);m.scale.set(sx,sy,sz);g.add(m);return m;
+}
+function build(cx,cz){
+  const g=new THREE.Group();g.position.set(cx*60,0,cz*60);
+  let s=hash(cx,cz);
+  const r=()=>(s=(Math.imul(s,1664525)+1013904223)>>>0)/4294967296;
+  const z=zoneAt(cx,cz);g.userData.pools=[];
+  add(g,'ground',ZONES[z].ground,0,0,0,1,1,1).rotation.x=-Math.PI/2;
+  for(let i=0;i<5;i++){
+    const x=r()*50-25,y=r(),q=r()*50-25,h=3+r()*9;
+    if(z==0){
+      if(i<2){add(g,'box',door,x,2,q,2,4,.2);add(g,'ball',yellow,x+.6,2,q+.2,.12,.12,.12);glow(g,0xffd9a0,x,2.2,q+.3,6)}
+      else{add(g,'box',white,x,h/4,q,.4,h/2,.4);add(g,'ball',green,x,h/2+1,q,2,2,2);glow(g,0xfff3a0,x+3,1+y*3,q,1.2)}
+    }else if(z==1){
+      add(g,'box',white,x,6,q,2,12,2);
+      if(i<2){add(g,'box',blue,q,.1,x,10,.15,10);g.userData.pools.push([cx*60+q,cz*60+x]);glow(g,0x66ffff,q,.5,x,7)}
+      else add(g,'ball',i%2?pink:yellow,x+4,1,q,1,1,1);
+    }else if(z==2){
+      for(let k=0;k<3;k++)add(g,'ball',white,x+k*2.5,h+4+(k==1),q,2.5,1.7,2);
+      add(g,'cone',pink,q,h/2,x,2,h,2);glow(g,0xff77bb,q,h+1,x,5);
+    }else if(z==3){
+      add(g,'box',white,x,2.5,q,.2,5,.2);add(g,'ball',yellow,x,5,q,.6,.6,.6);glow(g,0xffdd66,x,5,q,6);glow(g,0xffdd66,q,15+y*25,x,2);
+      add(g,'ball',yellow,q,15+y*25,x,.2,.2,.2);
+    }else if(z==5){
+      const k=h/3,m=i%2?cyan:violet;
+      add(g,'box',white,x,k/2,q,.6,k,.6);add(g,'ball',m,x,k,q,k*.7,k*.35,k*.7);glow(g,i%2?0x44ffdd:0xbb66ff,x,k,q,k*2.5);
+    }else if(z==6){
+      const m=i%2?cyan:violet;
+      add(g,'cone',m,x,h/2,q,1,h,1);glow(g,i%2?0x44ffdd:0xbb66ff,x,h*.6,q,h);
+      for(let n=0;n<4;n++)glow(g,0xffffff,r()*60-30,8+r()*30,r()*60-30,1.2);
+    }else{
+      if(i<3)add(g,'box',i%2?pink:white,x,h/2,q,3,h,3);
+      else{ // ပေါလောပေါ်နေတဲ့ လှေကား
+        for(let k=0;k<12;k++)add(g,'box',white,x+k,k*.8+1,q,1.2,.3,3);
+      }
+    }
+  }
+  if(r()<.08){const my=45+r()*20;add(g,'ball',moon,0,my,0,9,9,9);glow(g,0xfff0bb,0,my,0,45,false)}
+  scene.add(g);return g;
+}
+const chunks=new Map();
+function stream(){
+  const cx=Math.round(cam.position.x/60),cz=Math.round(cam.position.z/60);
+  for(const [k,g] of chunks) if(Math.abs(g.position.x/60-cx)>3||Math.abs(g.position.z/60-cz)>3){scene.remove(g);chunks.delete(k)}
+  for(let x=cx-3;x<=cx+3;x++)for(let z=cz-3;z<=cz+3;z++){
+    const k=x+','+z;if(!chunks.has(k))chunks.set(k,build(x,z));
+  }
+  return zoneAt(cx,cz);
+}
+
+scene.add(cam);
+const hood=new THREE.Group();
+add(hood,'box',M(0x8f7fd6,{emissive:0x332255}),0,-1.25,-2,2.2,.35,1.5);
+for(const x of [-.8,.8]){add(hood,'ball',yellow,x,-1.05,-2.7,.12,.12,.12);glow(hood,0xfff3a0,x,-1.05,-2.75,.8)}
+hood.visible=false;cam.add(hood);
+let driving=false,floor=2;
+const inPool=()=>{const p=cam.position,g=chunks.get(Math.round(p.x/60)+','+Math.round(p.z/60));return !!g&&g.userData.pools.some(([x,z])=>Math.abs(p.x-x)<5&&Math.abs(p.z-z)<5)};
+
+// ---------- Online ----------
+let peer,host=null,conns=[],myId='',status='';
+const friends=new Map();
+function friend(d){
+  if(!d||typeof d.id!='string'||d.id==myId||![d.x,d.y,d.z].every(Number.isFinite))return;
+  let f=friends.get(d.id);
+  if(!f){
+    if(friends.size>=8)return;
+    const g=new THREE.Group();add(g,'cone',pink,0,-.8,0,.5,1.5,.5);add(g,'ball',yellow,0,.2,0,.4,.4,.4);glow(g,0xffaadd,0,0,0,3);
+    scene.add(g);f={g,to:new THREE.Vector3(d.x,d.y,d.z)};g.position.copy(f.to);friends.set(d.id,f);
+  }
+  f.to.set(d.x,d.y,d.z);f.seen=Date.now();
+}
+function wire(c,isHost){
+  c.on('open',()=>{conns.push(c);status='ချိတ်ပြီးပြီ'});
+  c.on('data',d=>{friend(d);if(isHost)conns.forEach(o=>o!==c&&o.open&&o.send(d))});
+  c.on('close',()=>{conns=conns.filter(o=>o!==c);if(!isHost)status='Host ထွက်သွားပြီ'});
+}
+function online(code){
+  if(!window.Peer){status='Online မရပါ';return}
+  const room='dreamwalk-mm-'+code;
+  status='ချိတ်နေတယ်...';
+  peer=new Peer(room);
+  peer.on('open',id=>{myId=id;status='Room ဖွင့်ထားတယ်: '+code;peer.on('connection',c=>wire(c,true))});
+  peer.on('error',e=>{
+    if(e.type!='unavailable-id'){status='Online error: '+e.type;return}
+    peer=new Peer();
+    peer.on('open',id=>{myId=id;host=peer.connect(room);wire(host,false)});
+    peer.on('error',x=>status='Online error: '+x.type);
+  });
+}
+setInterval(()=>{
+  const p=cam.position,d={id:myId,x:p.x,y:p.y,z:p.z};
+  conns.forEach(c=>c.open&&c.send(d));
+},100);
+
+// ---------- အသံ ----------
+function music(){
+  const a=new (window.AudioContext||window.webkitAudioContext)(),out=a.createGain();
+  out.gain.value=.05;out.connect(a.destination);
+  const notes=[262,330,392,494,587,440];
+  (function play(){
+    const o=a.createOscillator(),v=a.createGain(),t=a.currentTime;
+    o.frequency.value=notes[Math.random()*6|0]/(Math.random()<.3?2:1);
+    v.gain.setValueAtTime(0,t);v.gain.linearRampToValueAtTime(1,t+1.5);v.gain.linearRampToValueAtTime(0,t+5);
+    o.connect(v);v.connect(out);o.start(t);o.stop(t+5);
+    setTimeout(play,1300);
+  })();
+}
+
+// ---------- ထိန်းချုပ်မှု ----------
+let playing=false,mv=null,look=null,dx=0,dy=0,vy=0;
+const el=ren.domElement,stick=$('stick');
+el.onpointerdown=e=>{
+  el.setPointerCapture(e.pointerId);
+  if(e.clientX<innerWidth/2&&!mv){mv={id:e.pointerId,x:e.clientX,y:e.clientY};dx=dy=0;stick.style.cssText=`display:block;left:${e.clientX}px;top:${e.clientY}px`}
+  else if(!look)look={id:e.pointerId,x:e.clientX,y:e.clientY};
+};
+el.onpointermove=e=>{
+  if(mv&&e.pointerId==mv.id){dx=Math.max(-1,Math.min(1,(e.clientX-mv.x)/45));dy=Math.max(-1,Math.min(1,(e.clientY-mv.y)/45))}
+  if(look&&e.pointerId==look.id){
+    cam.rotation.y-=(e.clientX-look.x)*.006;
+    cam.rotation.x=Math.max(-1.4,Math.min(1.4,cam.rotation.x-(e.clientY-look.y)*.006));
+    look.x=e.clientX;look.y=e.clientY;
+  }
+};
+el.onpointerup=el.onpointercancel=e=>{
+  if(mv&&e.pointerId==mv.id){mv=null;dx=dy=0;stick.style.display='none'}
+  if(look&&e.pointerId==look.id)look=null;
+};
+$('jump').onpointerdown=()=>{if(cam.position.y<floor+.05)vy=9};
+$('car').onpointerdown=()=>{driving=!driving;hood.visible=driving;$('car').textContent=driving?'ဆင်းမယ်':'ကားစီး'};
+$('go').onclick=()=>{
+  playing=true;$('menu').style.display='none';$('jump').style.display=$('car').style.display='block';
+  music();
+  const code=$('room').value.trim().toLowerCase().replace(/[^a-z0-9]/g,'');
+  if(code)online(code);
+};
+
+cam.position.set(0,2,0);
+const clock=new THREE.Clock(),sky=new THREE.Color();
+ren.setAnimationLoop(()=>{
+  const dt=Math.min(clock.getDelta(),.05);
+  if(playing){
+    const a=cam.rotation.y,swim=!driving&&inPool(),sp=(driving?26:swim?5:9)*dt;
+    floor=swim?.8+Math.sin(clock.elapsedTime*3)*.15:2;
+    cam.position.x+=(dx*Math.cos(a)+dy*Math.sin(a))*sp;
+    cam.position.z+=(-dx*Math.sin(a)+dy*Math.cos(a))*sp;
+    vy-=9*dt;cam.position.y+=vy*dt; // အိပ်မက်လို ဖြည်းဖြည်းကျ
+    if(cam.position.y<floor){cam.position.y=swim?Math.min(floor,cam.position.y+4*dt):floor;vy=0}
+  }else cam.rotation.y+=dt*.1;
+  const zone=ZONES[stream()];
+  scene.fog.color.lerp(sky.set(zone.sky),dt);
+  for(const [id,f] of friends){
+    f.g.position.lerp(f.to,.2);
+    if(Date.now()-f.seen>5000){scene.remove(f.g);friends.delete(id)}
+  }
+  $('info').textContent=playing?zone.name+(floor<1?' (ရေကူးနေတယ်)':'')+(status?' | '+status+' | သူငယ်ချင်း '+friends.size:''):'';
+  ren.render(scene,cam);
+});
+</script>
+</body>
+</html>
